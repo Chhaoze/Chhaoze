@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>运营自动化助手</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin:0; background:#f5f7fb; color:#222; }
+    header { background:#1f3c88; color:white; padding:16px 24px; }
+    main { padding:20px; display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    section { background:#fff; border-radius:10px; padding:16px; box-shadow:0 2px 8px rgba(0,0,0,.06); }
+    textarea, input, select { width:100%; padding:8px; margin:6px 0; }
+    button { padding:8px 12px; background:#1f3c88; color:white; border:0; border-radius:6px; cursor:pointer; margin-right:8px; }
+    table { width:100%; border-collapse: collapse; margin-top:10px; font-size:12px; }
+    th, td { border:1px solid #ddd; padding:6px; text-align:left; }
+    .kpis { display:flex; gap:10px; }
+    .kpi { background:#edf2ff; padding:10px; border-radius:8px; flex:1; }
+    #plans li { margin-bottom:6px; }
+  </style>
+</head>
+<body>
+  <header><h2>运营自动化助手（本地版）</h2></header>
+  <main>
+    <section>
+      <h3>📋 数据导入</h3>
+      <p>粘贴 CSV / TSV 数据（支持中文/英文字段名）</p>
+      <textarea id="rawData" rows="8" placeholder="platform,title,plays,likes,followers,comments,shares"></textarea>
+      <button onclick="importData()">导入并解析</button>
+      <div id="importMsg"></div>
+    </section>
+
+    <section>
+      <h3>⏰ 定时发布</h3>
+      <input id="planTitle" placeholder="内容标题" />
+      <select id="planPlatform">
+        <option value="小红书">小红书</option>
+        <option value="抖音">抖音</option>
+        <option value="视频号">视频号</option>
+      </select>
+      <input id="planTime" type="datetime-local" />
+      <button onclick="addPlan()">添加发布计划</button>
+      <p style="font-size:12px;color:#555;">实际限制：小红书、抖音、视频号多需人工确认或官方 API 权限，本工具仅提供本地提醒。</p>
+      <ul id="plans"></ul>
+    </section>
+
+    <section style="grid-column:1/-1;">
+      <h3>📊 数据看板</h3>
+      <div>
+        <select id="platformFilter" onchange="refreshDashboard()"></select>
+        <button onclick="exportData('csv')">导出 CSV</button>
+        <button onclick="exportData('excel')">导出 Excel</button>
+      </div>
+      <div class="kpis" id="kpis"></div>
+      <div id="best"></div>
+      <table id="dataTable"></table>
+    </section>
+  </main>
+
+<script>
+async function importData() {
+  const raw = document.getElementById('rawData').value;
+  const res = await window.pywebview.api.import_data(raw);
+  document.getElementById('importMsg').innerText = res.message;
+  refreshDashboard();
+}
+
+async function refreshDashboard() {
+  const pf = document.getElementById('platformFilter').value || 'ALL';
+  const data = await window.pywebview.api.get_dashboard(pf);
+
+  const filter = document.getElementById('platformFilter');
+  const current = filter.value || 'ALL';
+  filter.innerHTML = '<option value="ALL">全部平台</option>' + data.platforms.map(p => `<option ${p===current?'selected':''} value="${p}">${p}</option>`).join('');
+
+  const t = data.totals;
+  document.getElementById('kpis').innerHTML = `
+    <div class="kpi">播放：${t.plays}</div>
+    <div class="kpi">点赞：${t.likes}</div>
+    <div class="kpi">涨粉：${t.followers}</div>
+    <div class="kpi">互动率：${(t.engagement_rate*100).toFixed(2)}%</div>`;
+
+  document.getElementById('best').innerText = data.best ? `最佳内容：${data.best.title}（${(data.best.engagement_rate*100).toFixed(2)}%）` : '暂无数据';
+
+  const headers = ['platform','title','plays','likes','followers','comments','shares','engagement_rate','created_at'];
+  const rows = data.rows.map(r => '<tr>'+headers.map(h => `<td>${r[h] ?? ''}</td>`).join('')+'</tr>').join('');
+  document.getElementById('dataTable').innerHTML = '<tr>'+headers.map(h=>`<th>${h}</th>`).join('')+'</tr>' + rows;
+}
+
+async function exportData(kind) {
+  const pf = document.getElementById('platformFilter').value || 'ALL';
+  const res = await window.pywebview.api.export_data(pf, kind);
+  alert(res.message + (res.file ? `\n${res.file}` : ''));
+}
+
+async function addPlan() {
+  const title = document.getElementById('planTitle').value;
+  const platform = document.getElementById('planPlatform').value;
+  const publish_time = document.getElementById('planTime').value;
+  const res = await window.pywebview.api.add_plan({ title, platform, publish_time: new Date(publish_time).toISOString() });
+  if (res.ok) loadPlans();
+}
+
+async function loadPlans() {
+  const plans = await window.pywebview.api.list_plans();
+  document.getElementById('plans').innerHTML = plans.map(p => `<li>${p.publish_time} | ${p.platform} | ${p.title}</li>`).join('');
+}
+
+window.onReminder = function(plan) {
+  alert(`提醒：${plan.title} 即将发布（${plan.publish_time}）`);
+}
+
+window.addEventListener('pywebviewready', async ()=> {
+  await refreshDashboard();
+  await loadPlans();
+});
+</script>
+</body>
+</html>
